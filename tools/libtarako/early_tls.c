@@ -11,10 +11,10 @@
 #define REMOTE_ATTESTATION 0xffa5
 
 struct handshake {
-    struct attestation_callbacks callbacks;
+    struct tarako_tls_callbacks callbacks;
     EVP_MD_CTX *transcript;
-    uint8_t checkpoint[BINDING_SIZE];
-    uint8_t evidence[3 + CMW_LIMIT];
+    uint8_t checkpoint[TARAKO_TLS_BINDING_SIZE];
+    uint8_t evidence[3 + TARAKO_TLS_CMW_LIMIT];
     size_t evidence_length;
     unsigned int client_hellos;
     int retry, ready, failed, selected;
@@ -75,7 +75,9 @@ static void transcript_message(int write, int version, int type, const void *buf
         }
         /* Four-byte handshake header, two-byte legacy_version, then Random. */
         if (memcmp(msg + 6, hrr_random, sizeof(hrr_random)) == 0) {
-            uint8_t synthetic[4 + BINDING_SIZE] = {SSL3_MT_MESSAGE_HASH, 0, 0, BINDING_SIZE};
+            uint8_t synthetic[4 + TARAKO_TLS_BINDING_SIZE] = {
+                SSL3_MT_MESSAGE_HASH, 0, 0, TARAKO_TLS_BINDING_SIZE,
+            };
             if (hs->retry) {
                 hs->failed = 1;
                 return;
@@ -101,20 +103,20 @@ static int expand_label(const uint8_t *key, const char *label,
                         const uint8_t *context, uint8_t *out)
 {
     /* RFC 9846 HkdfLabel for this profile's fixed SHA-256 output and context. */
-    uint8_t info[3 + 32 + 1 + BINDING_SIZE] = {0, BINDING_SIZE};
+    uint8_t info[3 + 32 + 1 + TARAKO_TLS_BINDING_SIZE] = {0, TARAKO_TLS_BINDING_SIZE};
     const size_t label_len = strlen(label);
     EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_HKDF, NULL);
-    size_t out_len = BINDING_SIZE;
+    size_t out_len = TARAKO_TLS_BINDING_SIZE;
     info[2] = (uint8_t)label_len;
     memcpy(info + 3, label, label_len);
-    info[3 + label_len] = BINDING_SIZE;
-    memcpy(info + 4 + label_len, context, BINDING_SIZE);
+    info[3 + label_len] = TARAKO_TLS_BINDING_SIZE;
+    memcpy(info + 4 + label_len, context, TARAKO_TLS_BINDING_SIZE);
     int ok = ctx && EVP_PKEY_derive_init(ctx) > 0 &&
         EVP_PKEY_CTX_hkdf_mode(ctx, EVP_PKEY_HKDEF_MODE_EXPAND_ONLY) > 0 &&
         EVP_PKEY_CTX_set_hkdf_md(ctx, EVP_sha256()) > 0 &&
-        EVP_PKEY_CTX_set1_hkdf_key(ctx, key, BINDING_SIZE) > 0 &&
-        EVP_PKEY_CTX_add1_hkdf_info(ctx, info, (int)(4 + label_len + BINDING_SIZE)) > 0 &&
-        EVP_PKEY_derive(ctx, out, &out_len) > 0 && out_len == BINDING_SIZE;
+        EVP_PKEY_CTX_set1_hkdf_key(ctx, key, TARAKO_TLS_BINDING_SIZE) > 0 &&
+        EVP_PKEY_CTX_add1_hkdf_info(ctx, info, (int)(4 + label_len + TARAKO_TLS_BINDING_SIZE)) > 0 &&
+        EVP_PKEY_derive(ctx, out, &out_len) > 0 && out_len == TARAKO_TLS_BINDING_SIZE;
     EVP_PKEY_CTX_free(ctx);
     return ok;
 }
@@ -122,8 +124,8 @@ static int expand_label(const uint8_t *key, const char *label,
 static int binding(struct handshake *hs, X509 *leaf, uint8_t *binder, uint8_t *spki_hash)
 {
     uint8_t *der = NULL;
-    uint8_t base[BINDING_SIZE];
-    const uint8_t zeros[BINDING_SIZE] = {0};
+    uint8_t base[TARAKO_TLS_BINDING_SIZE];
+    const uint8_t zeros[TARAKO_TLS_BINDING_SIZE] = {0};
     if (!hs || !hs->ready || hs->failed || !leaf)
         return 0;
     int n = i2d_X509_PUBKEY(X509_get_X509_PUBKEY(leaf), &der);
@@ -136,7 +138,7 @@ static int binding(struct handshake *hs, X509 *leaf, uint8_t *binder, uint8_t *s
 
 static size_t put_scheme(uint8_t *out, int tdx)
 {
-    const char *type = tarako_evidence_type(tdx);
+    const char *type = tarako_tls_evidence_type(tdx);
     size_t len = strlen(type);
     /* The offer stores the whole scheme length in one byte. */
     out[0] = 0;
@@ -152,8 +154,8 @@ static int add_extension(SSL *ssl, unsigned int id, unsigned int context,
                          size_t chainidx, int *alert, void *arg)
 {
     struct handshake *hs = state(ssl);
-    uint8_t binder[BINDING_SIZE], spki_hash[BINDING_SIZE];
-    size_t length = CMW_LIMIT;
+    uint8_t binder[TARAKO_TLS_BINDING_SIZE], spki_hash[TARAKO_TLS_BINDING_SIZE];
+    size_t length = TARAKO_TLS_CMW_LIMIT;
     (void)id; (void)arg;
 
     if (!hs)
@@ -178,7 +180,7 @@ static int add_extension(SSL *ssl, unsigned int id, unsigned int context,
         if (!hs->selected || !hs->callbacks.emit || !binding(hs, cert, binder, spki_hash) ||
             !hs->callbacks.emit(hs->callbacks.arg, binder, spki_hash,
                                 (char *)hs->evidence + 3, &length) ||
-            length == 0 || length > CMW_LIMIT)
+            length == 0 || length > TARAKO_TLS_CMW_LIMIT)
             goto fail;
         hs->evidence[0] = 0;
         hs->evidence[1] = (uint8_t)(length >> 8);
@@ -251,7 +253,7 @@ static int verify_certificate(X509_STORE_CTX *store, void *arg)
 {
     SSL *ssl = X509_STORE_CTX_get_ex_data(store, SSL_get_ex_data_X509_STORE_CTX_idx());
     struct handshake *hs = state(ssl);
-    uint8_t binder[BINDING_SIZE], spki_hash[BINDING_SIZE];
+    uint8_t binder[TARAKO_TLS_BINDING_SIZE], spki_hash[TARAKO_TLS_BINDING_SIZE];
     (void)arg;
 
     if (X509_verify_cert(store) != 1) {
@@ -270,7 +272,7 @@ static int verify_certificate(X509_STORE_CTX *store, void *arg)
     return 1;
 }
 
-int early_tls_configure(SSL_CTX *ctx, int server)
+int tarako_tls_configure(SSL_CTX *ctx, int server)
 {
     if (!CRYPTO_THREAD_run_once(&index_once, make_index) || state_index < 0 ||
         !SSL_CTX_set_min_proto_version(ctx, TLS1_3_VERSION) ||
@@ -294,7 +296,7 @@ int early_tls_configure(SSL_CTX *ctx, int server)
     return 1;
 }
 
-int early_tls_attach(SSL *ssl, const struct attestation_callbacks *callbacks)
+int tarako_tls_attach(SSL *ssl, const struct tarako_tls_callbacks *callbacks)
 {
     if (state_index < 0 || state(ssl))
         return 0;
@@ -311,7 +313,7 @@ int early_tls_attach(SSL *ssl, const struct attestation_callbacks *callbacks)
     return 0;
 }
 
-int early_tls_socket_timeout(BIO *socket, int seconds)
+int tarako_tls_socket_timeout(BIO *socket, int seconds)
 {
     const struct timeval timeout = {.tv_sec = seconds};
     int fd = BIO_get_fd(socket, NULL);

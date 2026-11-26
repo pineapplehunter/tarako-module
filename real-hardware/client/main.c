@@ -1,4 +1,4 @@
-#include "evidence.h"
+#include <tarako/evidence.h>
 
 #include <arpa/inet.h>
 #include <curl/curl.h>
@@ -161,15 +161,15 @@ static int valid_target(const char *s)
     return 1;
 }
 
-static int client_fetch(const struct endpoint *ep, struct verifier *verifier)
+static int client_fetch(const struct endpoint *ep, struct tarako_tls_verifier *verifier)
 {
     if (!*ep->name || !valid_target(ep->name) || !valid_target(ep->authority) ||
         ep->path[0] != '/' || !valid_target(ep->path)) {
         fputs("invalid HTTPS request target\n", stderr);
         return 0;
     }
-    const struct attestation_callbacks callbacks = {
-        .appraise = appraise_evidence, .arg = verifier, .tdx = 1,
+    const struct tarako_tls_callbacks callbacks = {
+        .appraise = tarako_tls_appraise_evidence, .arg = verifier, .tdx = 1,
     };
     BIO *pem = BIO_new_file(ep->verifier_key, "r");
     if (pem)
@@ -180,14 +180,14 @@ static int client_fetch(const struct endpoint *ep, struct verifier *verifier)
     BIO *socket = NULL;
     int ok = 0;
     if (!ctx || !verifier->public_key || !EVP_PKEY_is_a(verifier->public_key, "EC") ||
-        !early_tls_configure(ctx, 0) ||
+        !tarako_tls_configure(ctx, 0) ||
         !(ep->ca ? SSL_CTX_load_verify_locations(ctx, ep->ca, NULL) : SSL_CTX_set_default_verify_paths(ctx)))
         goto done;
     ssl = SSL_new(ctx);
     socket = BIO_new_connect(ep->address);
-    if (!ssl || !socket || !set_host(ssl, ep->name) || !early_tls_attach(ssl, &callbacks) ||
+    if (!ssl || !socket || !set_host(ssl, ep->name) || !tarako_tls_attach(ssl, &callbacks) ||
         !http2_configure_client(ssl) ||
-        BIO_do_connect(socket) != 1 || !early_tls_socket_timeout(socket, 30))
+        BIO_do_connect(socket) != 1 || !tarako_tls_socket_timeout(socket, 30))
         goto done;
     SSL_set_bio(ssl, socket, socket);
     socket = NULL;
@@ -219,7 +219,7 @@ static int run(int argc, char **argv)
         {0}
     };
     struct endpoint ep = {0};
-    struct verifier verifier = {.url = "http://127.0.0.1:5102/verify"};
+    struct tarako_tls_verifier verifier = {.url = "http://127.0.0.1:5102/verify"};
     int opt;
     while ((opt = getopt_long(argc, argv, "v", opts, NULL)) != -1) {
         switch (opt) {

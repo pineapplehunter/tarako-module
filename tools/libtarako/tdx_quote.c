@@ -54,7 +54,7 @@ static int ima_rtmr2_ready(void)
     return 0;
 }
 
-int tdx_quote(uint8_t *output, size_t *size, const uint8_t report[64])
+int tarako_tdx_quote(uint8_t *output, size_t *size, const uint8_t report[64])
 {
     /* The synchronous sink exposes its baseline after initialization and
      * panics on extend failure. The remote verifier still checks replay. */

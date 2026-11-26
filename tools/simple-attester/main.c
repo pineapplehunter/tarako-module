@@ -1,5 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
-#include "tarako.h"
+#include <tarako/tarako.h>
 
 #include <event2/buffer.h>
 #include <event2/event.h>

@@ -73,7 +73,7 @@ done:
 
 static int add_hex(json *obj, const char *name, const uint8_t *bytes, size_t len)
 {
-    if (len > TDX_QUOTE_LIMIT)
+    if (len > TARAKO_TDX_QUOTE_LIMIT)
         return 0;
     char *hex = malloc(2 * len + 1);
     if (!hex)
@@ -93,7 +93,7 @@ static int encode_cmw(json *evidence, int tdx, char *cmw, size_t *length)
 {
     const char *inner = json_object_to_json_string_ext(evidence, JSON_C_TO_STRING_PLAIN);
     const size_t len = strlen(inner);
-    char encoded[CMW_LIMIT];
+    char encoded[TARAKO_TLS_CMW_LIMIT];
     if (len == 0 || 4 * ((len + 2) / 3) >= sizeof(encoded))
         return 0;
     size_t n = (size_t)EVP_EncodeBlock((uint8_t *)encoded, (const uint8_t *)inner, (int)len);
@@ -103,7 +103,7 @@ static int encode_cmw(json *evidence, int tdx, char *cmw, size_t *length)
         if (encoded[i] == '+') encoded[i] = '-';
         if (encoded[i] == '/') encoded[i] = '_';
     }
-    int prefix = snprintf(cmw, *length, "[\"%s\",\"", tarako_evidence_type(tdx));
+    int prefix = snprintf(cmw, *length, "[\"%s\",\"", tarako_tls_evidence_type(tdx));
     if (prefix < 0 || (size_t)prefix + n + 2 > *length)
         return 0;
     memcpy(cmw + prefix, encoded, n);
@@ -112,7 +112,7 @@ static int encode_cmw(json *evidence, int tdx, char *cmw, size_t *length)
     return 1;
 }
 
-static int add_mock_quote(json *evidence, const struct quote_source *source,
+static int add_mock_quote(json *evidence, const struct tarako_tls_quote_source *source,
                           const uint8_t report[64])
 {
     json *request = json_object_new_object(), *mock = NULL;
@@ -136,14 +136,15 @@ done:
     return ok;
 }
 
-int emit_evidence(void *arg, const uint8_t *binder, const uint8_t *spki,
-                  char *cmw, size_t *length)
+int tarako_tls_emit_evidence(void *arg, const uint8_t *binder, const uint8_t *spki,
+                             char *cmw, size_t *length)
 {
-    const struct quote_source *source = arg;
+    const struct tarako_tls_quote_source *source = arg;
     struct tarako_quote quote = {0};
     memcpy(quote.user_data, binding_domain, sizeof(binding_domain));
-    memcpy(quote.user_data + sizeof(binding_domain), binder, BINDING_SIZE);
-    memcpy(quote.user_data + sizeof(binding_domain) + BINDING_SIZE, spki, BINDING_SIZE);
+    memcpy(quote.user_data + sizeof(binding_domain), binder, TARAKO_TLS_BINDING_SIZE);
+    memcpy(quote.user_data + sizeof(binding_domain) + TARAKO_TLS_BINDING_SIZE,
+           spki, TARAKO_TLS_BINDING_SIZE);
     if (!tarako_sign(&quote, NULL)) {
         perror("TARAKO_SIGN_DATA");
         return 0;
@@ -166,9 +167,9 @@ int emit_evidence(void *arg, const uint8_t *binder, const uint8_t *spki,
         if (source->tarako_fault)
             memset(quote.sig_s, 0, sizeof(quote.sig_s));
     } else {
-        uint8_t raw[TDX_QUOTE_LIMIT];
+        uint8_t raw[TARAKO_TDX_QUOTE_LIMIT];
         size_t size = sizeof(raw);
-        if (!tdx_quote(raw, &size, report) || !add_hex(evidence, "tdx_quote", raw, size))
+        if (!tarako_tdx_quote(raw, &size, report) || !add_hex(evidence, "tdx_quote", raw, size))
             goto done;
     }
     if (!add_hex(tarako, "hash", quote.hash, sizeof(quote.hash)) ||
@@ -186,7 +187,7 @@ done:
     return ok;
 }
 
-static int verify_result(const struct verifier *verifier, json *reply,
+static int verify_result(const struct tarako_tls_verifier *verifier, json *reply,
                          const uint8_t *binder, const uint8_t *spki,
                          const char *cmw, size_t len)
 {
@@ -208,15 +209,15 @@ static int verify_result(const struct verifier *verifier, json *reply,
     if (!OPENSSL_hexstr2buf_ex(signature, sizeof(signature), &n, hex, '\0'))
         return 0;
 
-    uint8_t data[sizeof(result_domain) + 3 * BINDING_SIZE + 8];
+    uint8_t data[sizeof(result_domain) + 3 * TARAKO_TLS_BINDING_SIZE + 8];
     memcpy(data, result_domain, sizeof(result_domain));
     uint8_t *out = data + sizeof(result_domain);
-    memcpy(out, binder, BINDING_SIZE);
-    memcpy(out + BINDING_SIZE, spki, BINDING_SIZE);
-    if (!SHA256((const uint8_t *)cmw, len, out + 2 * BINDING_SIZE))
+    memcpy(out, binder, TARAKO_TLS_BINDING_SIZE);
+    memcpy(out + TARAKO_TLS_BINDING_SIZE, spki, TARAKO_TLS_BINDING_SIZE);
+    if (!SHA256((const uint8_t *)cmw, len, out + 2 * TARAKO_TLS_BINDING_SIZE))
         return 0;
     for (int i = 0; i < 8; i++)
-        out[3 * BINDING_SIZE + i] = (uint8_t)((uint64_t)expires >> (56 - 8 * i));
+        out[3 * TARAKO_TLS_BINDING_SIZE + i] = (uint8_t)((uint64_t)expires >> (56 - 8 * i));
 
     EVP_MD_CTX *ctx = EVP_MD_CTX_new();
     int ok = ctx && EVP_DigestVerifyInit(ctx, NULL, EVP_sha256(), NULL, verifier->public_key) &&
@@ -235,7 +236,7 @@ static long long now_ms(void)
 
 static int attach_ima(json *request, const char *url, long timeout_ms)
 {
-    struct response r = {.buf = malloc(IMA_LOG_LIMIT), .capacity = IMA_LOG_LIMIT};
+    struct response r = {.buf = malloc(TARAKO_IMA_LOG_LIMIT), .capacity = TARAKO_IMA_LOG_LIMIT};
     CURL *curl = curl_easy_init();
     int ok = 0;
     if (!r.buf || !curl)
@@ -263,7 +264,7 @@ done:
     return ok;
 }
 
-static json *appraise_tdx(const struct verifier *verifier, json *request, long *status)
+static json *appraise_tdx(const struct tarako_tls_verifier *verifier, json *request, long *status)
 {
     const long long start = now_ms();
     if (start < 0)
@@ -300,15 +301,15 @@ static json *appraise_tdx(const struct verifier *verifier, json *request, long *
     return NULL;
 }
 
-int appraise_evidence(void *arg, const uint8_t *binder, const uint8_t *spki,
-                      const char *cmw, size_t length)
+int tarako_tls_appraise_evidence(void *arg, const uint8_t *binder, const uint8_t *spki,
+                                 const char *cmw, size_t length)
 {
-    const struct verifier *verifier = arg;
+    const struct tarako_tls_verifier *verifier = arg;
     json *request = json_object_new_object(), *reply = NULL;
     int ok = 0;
     long status = 0;
-    if (!request || !add_hex(request, "binder", binder, BINDING_SIZE) ||
-        !add_hex(request, "spki_hash", spki, BINDING_SIZE))
+    if (!request || !add_hex(request, "binder", binder, TARAKO_TLS_BINDING_SIZE) ||
+        !add_hex(request, "spki_hash", spki, TARAKO_TLS_BINDING_SIZE))
         goto done;
     json *value = json_object_new_string_len(cmw, (int)length);
     if (!value)

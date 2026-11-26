@@ -1,6 +1,6 @@
 prefix=@CMAKE_INSTALL_PREFIX@
 libdir=@CMAKE_INSTALL_FULL_LIBDIR@
-includedir=@CMAKE_INSTALL_FULL_INCLUDEDIR@/tarako
+includedir=@CMAKE_INSTALL_FULL_INCLUDEDIR@
 
 Name: libtarako
 Description: TARAKO quote and TLS evidence library

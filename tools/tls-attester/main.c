@@ -1,4 +1,4 @@
-#include "evidence.h"
+#include <tarako/evidence.h>
 
 #include <curl/curl.h>
 #include <nghttp2/nghttp2.h>
@@ -177,7 +177,7 @@ static int run(int argc, char **argv)
         fprintf(stderr, "usage: %s listen:port cert.pem key.pem\n", argv[0]);
         return 0;
     }
-    const struct attestation_callbacks callbacks = {.tdx = 1, .emit = emit_evidence};
+    const struct tarako_tls_callbacks callbacks = {.tdx = 1, .emit = tarako_tls_emit_evidence};
     const int timeout = 30;
 #else
 #ifdef TARAKO_TEST
@@ -191,8 +191,10 @@ static int run(int argc, char **argv)
         return 0;
     }
 #endif
-    struct quote_source quote_source = {.url = argv[4]};
-    const struct attestation_callbacks callbacks = {.emit = emit_evidence, .arg = &quote_source};
+    struct tarako_tls_quote_source quote_source = {.url = argv[4]};
+    const struct tarako_tls_callbacks callbacks = {
+        .emit = tarako_tls_emit_evidence, .arg = &quote_source,
+    };
     const int timeout = 10;
 #ifdef TARAKO_TEST
     if (strcmp(argv[5], "valid") != 0 && strcmp(argv[5], "tarako") != 0 &&
@@ -204,7 +206,7 @@ static int run(int argc, char **argv)
 #endif
     SSL_CTX *ctx = SSL_CTX_new(TLS_server_method());
     BIO *listener = BIO_new_accept(argv[1]);
-    if (!ctx || !listener || !early_tls_configure(ctx, 1) ||
+    if (!ctx || !listener || !tarako_tls_configure(ctx, 1) ||
         !SSL_CTX_use_certificate_chain_file(ctx, argv[2]) ||
         !SSL_CTX_use_PrivateKey_file(ctx, argv[3], SSL_FILETYPE_PEM) ||
         !SSL_CTX_check_private_key(ctx) || !BIO_set_bind_mode(listener, BIO_BIND_REUSEADDR) ||
@@ -214,7 +216,8 @@ static int run(int argc, char **argv)
     while (BIO_do_accept(listener) == 1) {
         BIO *socket = BIO_pop(listener);
         SSL *ssl = SSL_new(ctx);
-        if (ssl && socket && early_tls_socket_timeout(socket, timeout) && early_tls_attach(ssl, &callbacks)) {
+        if (ssl && socket && tarako_tls_socket_timeout(socket, timeout) &&
+            tarako_tls_attach(ssl, &callbacks)) {
             SSL_set_bio(ssl, socket, socket);
             socket = NULL;
             if (SSL_accept(ssl) != 1)
